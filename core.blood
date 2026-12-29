@@ -1,0 +1,13 @@
+namespace ctx
+
+@export("estimate")
+pub fn estimate(bytes:u64)->u64 { bytes/3 + if bytes%3==0 {0} else {1} }
+
+@export("rank_file")
+pub fn rank_file(hit:u64, changed:u64, dependency:u64)->u64 {
+    hit*4 + changed*2 + dependency
+}
+test "cost and order" {
+    assert estimate(7)==3 && estimate(0)==0 && estimate(3)==1
+    assert rank_file(1,1,0)==6 && rank_file(0,1,1)<rank_file(1,0,0)
+}

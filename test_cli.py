@@ -1,0 +1,36 @@
+import os
+import subprocess as sp
+import tempfile
+from pathlib import Path
+
+exe = Path(__file__).resolve().with_name("ctx")
+
+
+def run(*args, code=0, **opts):
+    p = sp.run([exe, *args], capture_output=True, text=True, timeout=10, **opts)
+    assert p.returncode == code, (p.returncode, p.stdout, p.stderr)
+    return p.stdout + p.stderr
+
+
+with tempfile.TemporaryDirectory() as d:
+    os.chdir(d)
+    sp.check_call(["git", "init", "-q"])
+    Path(".env.local").write_text("HIDDEN")
+    sp.check_call(["git", "add", ".env.local"])
+    Path("x").write_text('token="HIDDEN"\nBearer HIDDEN')
+    Path("key").write_text("-----BEGIN PRIVATE KEY-----\nHIDDEN")
+    Path("link").symlink_to("x")
+    Path("big").write_text("a" * 5000)
+    out = run("pack", ".", "--budget", "1k")
+    f = Path("context.md")
+    old = f.read_text()
+    assert (
+        "HIDDEN" not in old + out
+        and "masked 2" in out
+        and "## x" in old
+        and "## link" not in old
+    )
+    run("pack", ".", "--budget", "1", code=2)
+    assert old == f.read_text()
+    assert "policy" in run("tree", ".", "--tokens")
+print("CLI checks passed")

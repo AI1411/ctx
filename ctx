@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+import ctypes
+import os
+import sys
+from pathlib import Path
+
+lib = ctypes.CDLL(str(Path(__file__).resolve().with_name("core.so")))
+
+
+def bind(name, *types):
+    f = getattr(lib, name)
+    f.restype = ctypes.c_uint64
+    f.argtypes = types
+    return f
+
+
+U = ctypes.c_uint64
+S = ctypes.c_char_p
+
+
+def safe(s):
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(s))
+
+
+import argparse
+import re
+import subprocess
+import tempfile
+
+cost = bind("estimate", U)
+score = bind("rank_file", U, U, U)
+
+
+def git(*args):
+    r = subprocess.run(["git", *args], capture_output=True)
+    if r.returncode:
+        raise OSError("Git command failed")
+    return set(map(os.fsdecode, r.stdout.split(b"\0")[:-1]))
+
+
+def mask(s):
+    s, k = re.subn(
+        r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----",
+        "[MASKED]",
+        s,
+        flags=re.S,
+    )
+    if "PRIVATE KEY-----" in s:
+        return None, 0
+    s, j = re.subn(
+        r"""(?i)(?:["']?[\w-]*(?:api[_-]?key|token|password|secret)["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)|Bearer\s+[^\s"']+|(?:sk-|ghp_)[\w-]{8,})""",
+        "[MASKED]",
+        s,
+    )
+    return s, k + j
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("mode", choices=["pack", "tree"])
+    p.add_argument("dir")
+    p.add_argument("--tokens", action="store_true")
+    p.add_argument("--budget")
+    p.add_argument("--focus", default="")
+    a = p.parse_args()
+    if a.mode == "pack" and not re.fullmatch("[1-9][0-9]{0,15}k?", a.budget or ""):
+        p.error("invalid budget")
+    os.chdir(a.dir)
+    paths = git("ls-files", "-co", "--exclude-standard", "-z", ".")
+    dirty = git("ls-files", "-mo", "--exclude-standard", "-z", ".") | git(
+        "diff", "--cached", "--name-only", "-z", "--", "."
+    )
+    data = {}
+    hits = set()
+    imports = set()
+    print("Estimated tokens: ceil(UTF-8 bytes / 3)")
+    for name in sorted(paths):
+        f = Path(name)
+        if any(
+            re.match(
+                r"(?i)^(?:\.env(?:\.|$)|id_(rsa|ed25519)|context\.md$|\.ctx-|.*\.(pem|key|p12|pfx)$)",
+                v,
+            )
+            for v in f.parts
+        ) or any(x.is_symlink() for x in [f, *f.parents]):
+            print("Excluded (policy)", safe(name))
+            continue
+        if not f.exists():
+            continue
+        raw = f.read_bytes()
+        try:
+            s = raw.decode() if b"\0" not in raw else None
+        except UnicodeError:
+            s = None
+        if s is not None:
+            s, k = mask(s)
+        if s is None:
+            print("Excluded (binary or unsafe)", safe(name))
+            continue
+        print(safe(name), cost(len(s.encode())), "masked", k)
+        data[name] = s
+        if a.focus and (a.focus in name or a.focus in s):
+            hits.add(name)
+            for ref in re.findall(r"""(?:from|import)\s*["'](\.[^"']+)["']""", s):
+                stem = os.path.normpath(f.parent / ref)
+                imports.update(
+                    stem + ext
+                    for ext in (
+                        "",
+                        ".js",
+                        ".ts",
+                        ".tsx",
+                        ".jsx",
+                        "/index.ts",
+                        "/index.js",
+                    )
+                )
+    if a.mode == "tree":
+        return
+    budget = int(a.budget.replace("k", "000"))
+    out = ""
+    for name in sorted(
+        data, key=lambda x: (-score(x in hits, x in dirty, x in imports), x)
+    ):
+        s = data[name]
+        tick = chr(96)
+        fence = tick * max([3] + [len(v) + 1 for v in re.findall(tick + "+", s)])
+        candidate = out + f"## {safe(name)}\n\n{fence}\n{s}\n{fence}\n\n"
+        if cost(len(candidate.encode())) <= budget:
+            out = candidate
+            print("Full", safe(name))
+        else:
+            print("Excluded (budget)", safe(name))
+    if not out:
+        return 2
+    with tempfile.NamedTemporaryFile(dir=".", prefix=".ctx-", delete=False) as f:
+        try:
+            f.write(out.encode())
+            f.close()
+            os.replace(f.name, "context.md")
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+    print("Output context.md", cost(len(out.encode())))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except OSError as e:
+        print(safe(e), file=sys.stderr)
+        sys.exit(1)
