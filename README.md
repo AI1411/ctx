@@ -34,3 +34,20 @@ Output       context.md
 - [ ] Git の差分と依存関係から、優先して収録するファイルを選ぶ
 - [ ] 予算に応じて全文とシグネチャを切り替え、除外した理由を記録する
 - [ ] API キーなどの機密情報を検出してマスクする
+
+## 設計と実装タスク
+
+[要件定義](docs/requirements.md) · [詳細設計](docs/design.md) · [Issue 一覧](https://github.com/AI1411/ctx/issues)
+
+P0 は初版、P1 は後続の拡張です。
+
+<a name="tasks"></a>
+
+| 優先度 | 要件 | タスク | 先行要件 |
+| --- | --- | --- | --- |
+| P0 | [R01](docs/requirements.md#r01) | [#1 入力ファイルの収集と除外を実装する](https://github.com/AI1411/ctx/issues/1) | なし |
+| P0 | [R02](docs/requirements.md#r02) | [#2 機密情報を収録前にマスクする](https://github.com/AI1411/ctx/issues/2) | R01 |
+| P0 | [R03](docs/requirements.md#r03) | [#3 ファイル別のトークン数を見積もる](https://github.com/AI1411/ctx/issues/3) | R02 |
+| P0 | [R04](docs/requirements.md#r04) | [#4 検索語と Git 差分で収録順を決める](https://github.com/AI1411/ctx/issues/4) | R02 |
+| P0 | [R05](docs/requirements.md#r05) | [#5 予算内の Markdown を安全に保存する](https://github.com/AI1411/ctx/issues/5) | R03、R04 |
+| P1 | [R06](docs/requirements.md#r06) | [#6 全文が入らない場合に関数シグネチャを抽出する](https://github.com/AI1411/ctx/issues/6) | R05 |
