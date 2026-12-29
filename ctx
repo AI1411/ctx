@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
+import argparse
 import ctypes
 import os
+import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 lib = ctypes.CDLL(str(Path(__file__).resolve().with_name("core.so")))
@@ -15,17 +19,11 @@ def bind(name, *types):
 
 
 U = ctypes.c_uint64
-S = ctypes.c_char_p
 
 
 def safe(s):
     return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(s))
 
-
-import argparse
-import re
-import subprocess
-import tempfile
 
 cost = bind("estimate", U)
 score = bind("rank_file", U, U, U)
@@ -48,7 +46,7 @@ def mask(s):
     if "PRIVATE KEY-----" in s:
         return None, 0
     s, j = re.subn(
-        r"""(?i)(?:["']?[\w-]*(?:api[_-]?key|token|password|secret)["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)|Bearer\s+[^\s"']+|(?:sk-|ghp_)[\w-]{8,})""",
+        r"""(?i)(?<![\w-])(?:["']?[\w-]*(?:api[_-]?key|token|password|secret)["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)|Bearer\s+[^\s"']+|(?:sk-|ghp_)[\w-]{8,})""",
         "[MASKED]",
         s,
     )
@@ -65,6 +63,8 @@ def main():
     a = p.parse_args()
     if a.mode == "pack" and not re.fullmatch("[1-9][0-9]{0,15}k?", a.budget or ""):
         p.error("invalid budget")
+    if not Path(a.dir).is_dir():
+        p.error("invalid directory")
     os.chdir(a.dir)
     paths = git("ls-files", "-co", "--exclude-standard", "-z", ".")
     dirty = git("ls-files", "-mo", "--exclude-standard", "-z", ".") | git(
@@ -85,7 +85,7 @@ def main():
         ) or any(x.is_symlink() for x in [f, *f.parents]):
             print("Excluded (policy)", safe(name))
             continue
-        if not f.exists():
+        if not f.is_file():
             continue
         raw = f.read_bytes()
         try:
@@ -118,19 +118,23 @@ def main():
     if a.mode == "tree":
         return
     budget = int(a.budget.replace("k", "000"))
-    out = ""
+    blocks = []
+    size = 0
     for name in sorted(
         data, key=lambda x: (-score(x in hits, x in dirty, x in imports), x)
     ):
         s = data[name]
         tick = chr(96)
         fence = tick * max([3] + [len(v) + 1 for v in re.findall(tick + "+", s)])
-        candidate = out + f"## {safe(name)}\n\n{fence}\n{s}\n{fence}\n\n"
-        if cost(len(candidate.encode())) <= budget:
-            out = candidate
+        candidate = f"## {safe(name)}\n\n{fence}\n{s}\n{fence}\n\n"
+        length = len(candidate.encode())
+        if cost(size + length) <= budget:
+            blocks.append(candidate)
+            size += length
             print("Full", safe(name))
         else:
             print("Excluded (budget)", safe(name))
+    out = "".join(blocks)
     if not out:
         return 2
     with tempfile.NamedTemporaryFile(dir=".", prefix=".ctx-", delete=False) as f:

@@ -33,4 +33,13 @@ with tempfile.TemporaryDirectory() as d:
     run("pack", ".", "--budget", "1", code=2)
     assert old == f.read_text()
     assert "policy" in run("tree", ".", "--tokens")
+    Path("tiny").write_text("ok")
+    out = run("pack", ".", "--budget", "1k", "--focus", "tiny")
+    assert out.index("Full tiny") < out.index("Full x")
+    assert len(f.read_bytes()) <= 3000
+    run("pack", ".", "--budget", "0", code=2)
+    f.unlink()
+    f.mkdir()
+    run("pack", ".", "--budget", "100", code=1)
+    assert f.is_dir() and not list(Path(".").glob(".ctx-*"))
 print("CLI checks passed")
