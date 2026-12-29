@@ -53,6 +53,27 @@ def mask(s):
     return s, k + j
 
 
+def signatures(text, tsx):
+    import tree_sitter_typescript as ts
+    from tree_sitter import Language, Parser
+
+    language = ts.language_tsx if tsx else ts.language_typescript
+    src = text.encode()
+    root = Parser(Language(language())).parse(src).root_node
+    result = []
+    for item in root.named_children:
+        if item.type != "export_statement" or item.has_error:
+            continue
+        fn = item.child_by_field_name("declaration")
+        if not fn or fn.type not in ("function_declaration", "function_signature"):
+            continue
+        returns = fn.child_by_field_name("return_type")
+        if not returns or not fn.child_by_field_name("name"):
+            continue
+        result.append(src[item.start_byte : returns.end_byte].decode() + ";")
+    return "\n".join(result)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["pack", "tree"])
@@ -128,10 +149,19 @@ def main():
         fence = tick * max([3] + [len(v) + 1 for v in re.findall(tick + "+", s)])
         candidate = f"## {safe(name)}\n\n{fence}\n{s}\n{fence}\n\n"
         length = len(candidate.encode())
+        mode = "Full"
+        if cost(size + length) > budget and name.endswith((".ts", ".tsx")):
+            sig = signatures(s, name.endswith(".tsx"))
+            if not sig:
+                print("Excluded (no safe signature)", safe(name))
+                continue
+            candidate = f"## {safe(name)} (signatures)\n\n{fence}\n{sig}\n{fence}\n\n"
+            mode = "Signatures"
+            length = len(candidate.encode())
         if cost(size + length) <= budget:
             blocks.append(candidate)
             size += length
-            print("Full", safe(name))
+            print(mode, safe(name))
         else:
             print("Excluded (budget)", safe(name))
     out = "".join(blocks)

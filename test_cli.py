@@ -42,4 +42,16 @@ with tempfile.TemporaryDirectory() as d:
     f.mkdir()
     run("pack", ".", "--budget", "100", code=1)
     assert f.is_dir() and not list(Path(".").glob(".ctx-*"))
+    f.rmdir()
+    Path("api.ts").write_text(
+        "export function fetchItem(\n id: number\n): {name:string} { /*BODY"
+        + "x" * 1000
+        + '*/ return {name:"a"} }'
+    )
+    assert "Signatures api.ts" in run(
+        "pack", ".", "--focus", "api.ts", "--budget", "60"
+    )
+    s = f.read_text()
+    assert "id: number" in s and "{name:string};" in s and "BODY" not in s
+    assert "Excluded (budget) api.ts" in run("pack", ".", "--budget", "1", code=2)
 print("CLI checks passed")
