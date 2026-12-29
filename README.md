@@ -78,3 +78,45 @@ P0 は初版、P1 は追加機能です。
 | P0 | [R04](docs/requirements.md#r04) | [#4 検索語と Git 差分で収録順を決める](https://github.com/AI1411/ctx/issues/4) | R02 |
 | P0 | [R05](docs/requirements.md#r05) | [#5 予算内の Markdown を安全に保存する](https://github.com/AI1411/ctx/issues/5) | R03、R04 |
 | P1 | [R06](docs/requirements.md#r06) | [#6 全文が入らない場合に関数シグネチャを抽出する](https://github.com/AI1411/ctx/issues/6) | R05 |
+
+## 操作例
+
+### 保存せずに収録内容と予算をプレビューする
+
+```sh
+ctx pack . --budget 20k --dry-run
+```
+
+実行時と同じ選定処理で全文・宣言のみ・除外の件数、概算トークン数、残り予算を示す。
+
+### 出力ファイル名を用途別に指定できるようにする
+
+```sh
+ctx pack . --budget 20k --output auth-review.md
+```
+
+指定先に保存して実際のパスを表示し、その出力先自身は収録しない。
+
+### ファイルが選ばれた理由をファイルごとに説明する
+
+```sh
+ctx pack . --focus login --budget 8k --explain
+```
+
+検索語一致・変更中・参照先の加点と、採否決定時点の残り予算を表示する。
+
+### 予算不足時に収録に必要な最小予算を案内する
+
+```sh
+ctx pack . --budget 1
+```
+
+候補がある場合は見出しなども含めて最小の収録候補に必要な概算と再実行例を示す。
+
+### 出力を要約して共有前の確認点をまとめる
+
+```sh
+ctx pack . --budget 12k --quiet
+```
+
+ファイル単位のログを抑え、保存先・収録数・使用予算・マスク総数を末尾に表示する。

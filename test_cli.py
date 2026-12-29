@@ -55,3 +55,19 @@ with tempfile.TemporaryDirectory() as d:
     assert "id: number" in s and "{name:string};" in s and "BODY" not in s
     assert "Excluded (budget) api.ts" in run("pack", ".", "--budget", "1", code=2)
 print("CLI checks passed")
+
+with tempfile.TemporaryDirectory() as d:
+    os.chdir(d)
+    sp.check_call(["git", "init", "-q"])
+    Path(".env").write_text("SECRET")
+    args = ["pack", ".", "--budget", "1k", "--output", "out.md"]
+    assert "No eligible" in run(*args, code=2)
+    Path("a").write_text("password=SECRET")
+    out = Path("out.md")
+    out.write_text("old")
+    stamp = out.stat().st_mtime_ns
+    s = run(*args, "--dry-run", "--explain", "--focus", "a")
+    assert "focus 4" in s and "SECRET" not in s and out.stat().st_mtime_ns == stamp
+    s = run(*args, "--quiet")
+    assert "masked=1" in s and "Full a" not in s and "old" not in out.read_text()
+    assert "Minimum estimate" in run("pack", ".", "--budget", "1", code=2)
