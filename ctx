@@ -81,7 +81,19 @@ def main():
     p.add_argument("--tokens", action="store_true")
     p.add_argument("--budget")
     p.add_argument("--focus", default="")
+    p.add_argument("--output", type=Path, default=Path("context.md"))
+    p.add_argument("--dry-run", action="store_true")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--quiet", action="store_true")
+    mode.add_argument("--explain", action="store_true")
     a = p.parse_args()
+
+    def log(*args):
+        if not a.quiet:
+            print(*args)
+
+    unsafe = masked = full = short = 0
+    minimum = None
     if a.mode == "pack" and not re.fullmatch("[1-9][0-9]{0,15}k?", a.budget or ""):
         p.error("invalid budget")
     if not Path(a.dir).is_dir():
@@ -97,14 +109,20 @@ def main():
     print("Estimated tokens: ceil(UTF-8 bytes / 3)")
     for name in sorted(paths):
         f = Path(name)
-        if any(
-            re.match(
-                r"(?i)^(?:\.env(?:\.|$)|id_(rsa|ed25519)|context\.md$|\.ctx-|.*\.(pem|key|p12|pfx)$)",
-                v,
+        if (
+            f.absolute() == a.output.absolute()
+            or (a.output.exists() and f.exists() and f.samefile(a.output))
+            or any(
+                re.match(
+                    r"(?i)^(?:\.env(?:\.|$)|id_(rsa|ed25519)|context\.md$|\.ctx-|.*\.(pem|key|p12|pfx)$)",
+                    v,
+                )
+                for v in f.parts
             )
-            for v in f.parts
-        ) or any(x.is_symlink() for x in [f, *f.parents]):
-            print("Excluded (policy)", safe(name))
+            or any(x.is_symlink() for x in [f, *f.parents])
+        ):
+            unsafe += 1
+            log("Excluded (policy)", safe(name))
             continue
         if not f.is_file():
             continue
@@ -116,9 +134,11 @@ def main():
         if s is not None:
             s, k = mask(s)
         if s is None:
-            print("Excluded (binary or unsafe)", safe(name))
+            unsafe += 1
+            log("Excluded (binary or unsafe)", safe(name))
             continue
-        print(safe(name), cost(len(s.encode())), "masked", k)
+        masked += k
+        log(safe(name), cost(len(s.encode())), "masked", k)
         data[name] = s
         if a.focus and (a.focus in name or a.focus in s):
             hits.add(name)
@@ -149,32 +169,64 @@ def main():
         fence = tick * max([3] + [len(v) + 1 for v in re.findall(tick + "+", s)])
         candidate = f"## {safe(name)}\n\n{fence}\n{s}\n{fence}\n\n"
         length = len(candidate.encode())
+        if a.explain:
+            print(
+                safe(name),
+                "focus",
+                4 * (name in hits),
+                "changed",
+                2 * (name in dirty),
+                "dependency",
+                int(name in imports),
+                "remaining",
+                budget - cost(size),
+                "needs",
+                cost(length),
+            )
+        minimum = min(minimum or cost(length), cost(length))
         mode = "Full"
         if cost(size + length) > budget and name.endswith((".ts", ".tsx")):
             sig = signatures(s, name.endswith(".tsx"))
             if not sig:
-                print("Excluded (no safe signature)", safe(name))
+                log("Excluded (no safe signature)", safe(name))
                 continue
             candidate = f"## {safe(name)} (signatures)\n\n{fence}\n{sig}\n{fence}\n\n"
             mode = "Signatures"
             length = len(candidate.encode())
+            minimum = min(minimum, cost(length))
         if cost(size + length) <= budget:
             blocks.append(candidate)
             size += length
-            print(mode, safe(name))
+            full += mode == "Full"
+            short += mode == "Signatures"
+            log(mode, safe(name))
         else:
-            print("Excluded (budget)", safe(name))
+            log("Excluded (budget)", safe(name))
     out = "".join(blocks)
+    print(
+        f"Full={full} signatures={short} excluded={len(paths) - len(blocks)} safety={unsafe} masked={masked} tokens={cost(size)}/{budget} remaining={budget - cost(size)}"
+    )
     if not out:
+        print(
+            f"Minimum estimate {minimum} tokens. Retry with --budget {minimum}"
+            if minimum
+            else "No eligible files. Check exclusion rules.",
+            file=sys.stderr,
+        )
         return 2
-    with tempfile.NamedTemporaryFile(dir=".", prefix=".ctx-", delete=False) as f:
+    if a.dry_run:
+        print("Preview only", safe(a.output))
+        return 0
+    with tempfile.NamedTemporaryFile(
+        dir=a.output.parent, prefix=".ctx-", delete=False
+    ) as f:
         try:
             f.write(out.encode())
             f.close()
-            os.replace(f.name, "context.md")
+            os.replace(f.name, a.output)
         finally:
             Path(f.name).unlink(missing_ok=True)
-    print("Output context.md", cost(len(out.encode())))
+    print("Output", safe(a.output), cost(len(out.encode())))
 
 
 if __name__ == "__main__":
